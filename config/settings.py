@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "habit",
     'corsheaders',
+    'django-celery-beat',
 ]
 
 MIDDLEWARE = [
