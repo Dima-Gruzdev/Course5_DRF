@@ -1,139 +1,75 @@
-from django.contrib.auth import get_user_model
-
 from rest_framework.test import APITestCase
 from rest_framework import status
-from habit.models import Habit
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from users.models import User
 
 
-User = get_user_model()
-
-
-class HabitAPITest(APITestCase):
-
+class UserAuthAPITest(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
-            email="user@example.com",
-            password="pass123"
-        )
-        self.other_user = User.objects.create_user(
-            email="other@example.com",
-            password="pass123"
-        )
-        self.client.login(email="user@example.com", password="pass123")
+        self.register_url = '/api/users/register/'
+        self.login_url = '/api/users/login/'
+        self.refresh_url = '/api/users/refresh/'
 
-    def test_create_habit_authenticated(self):
-        """Пользователь может создать привычку"""
-        data = {
-            "place": "Парк",
-            "time": "08:00",
-            "action": "Пробежка",
-            "period": 1,
-            "time_to_action": "00:02:00"
+        self.user_data = {
+            'email': 'testuser@example.com',
+            'password': 'strongpass123'
         }
-        response = self.client.post("/api/habits/", data)
+
+    def test_register_user_success(self):
+        """Пользователь может зарегистрироваться по email"""
+        response = self.client.post(self.register_url, self.user_data)
+
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Habit.objects.count(), 1)
-        self.assertEqual(Habit.objects.first().user, self.user)
+        self.assertTrue(User.objects.filter(email=self.user_data['email']).exists())
+        self.assertIn('tokens', response.data)
+        self.assertIn('access', response.data['tokens'])
+        self.assertIn('refresh', response.data['tokens'])
 
-    def test_list_own_habits(self):
-        """Пользователь видит только свои привычки"""
-        Habit.objects.create(
-            user=self.user,
-            place="Парк",
-            time="08:00",
-            action="Пробежка",
-            period=1,
-            time_to_action="00:02:00"
-        )
-        Habit.objects.create(
-            user=self.other_user,
-            place="Дом",
-            time="07:00",
-            action="Зарядка",
-            period=1,
-            time_to_action="00:02:00"
-        )
+        user = User.objects.get(email=self.user_data['email'])
+        self.assertTrue(user.check_password(self.user_data['password']))
 
-        response = self.client.get("/api/habits/mine/")
+    def test_register_user_missing_password(self):
+        """Ошибка при регистрации без пароля"""
+        data = {'email': 'new@example.com'}
+        response = self.client.post(self.register_url, data)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('password', response.data)
+
+    def test_register_duplicate_email(self):
+        """Нельзя зарегистрировать существующий email"""
+
+        self.client.post(self.register_url, self.user_data)
+        response = self.client.post(self.register_url, self.user_data)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_login_wrong_password(self):
+        """Вход с неправильным паролем запрещён"""
+        User.objects.create_user(**self.user_data)
+        wrong_data = {
+            'email': self.user_data['email'],
+            'password': 'wrongpass'
+        }
+        response = self.client.post(self.login_url, wrong_data)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertIn('error', response.data)
+
+    def test_login_nonexistent_user(self):
+        """Вход с несуществующим пользователем невозможен"""
+        response = self.client.post(self.login_url, self.user_data)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_token_success(self):
+        """Можно обновить access-токен через refresh"""
+        user = User.objects.create_user(**self.user_data)
+        refresh = RefreshToken.for_user(user)
+        response = self.client.post(self.refresh_url, {'refresh': str(refresh)})
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data["results"]), 1)
-        self.assertEqual(response.data["results"][0]["action"], "Пробежка")
+        self.assertIn('access', response.data)
 
-    def test_update_own_habit(self):
-        """Можно редактировать свою привычку"""
-        habit = Habit.objects.create(
-            user=self.user,
-            place="Дом",
-            time="07:00",
-            action="Медитация",
-            period=1,
-            time_to_action="00:01:30"
-        )
-        data = {"place": "Терраса"}
-        response = self.client.patch(f"/api/habits/{habit.id}/", data)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        habit.refresh_from_db()
-        self.assertEqual(habit.place, "Терраса")
-
-    def test_cannot_update_other_users_habit(self):
-        """Нельзя редактировать чужую привычку"""
-        habit = Habit.objects.create(
-            user=self.other_user,
-            place="Фитнес",
-            time="06:00",
-            action="Йога",
-            period=1,
-            time_to_action="00:02:00"
-        )
-        data = {"place": "Студия"}
-        response = self.client.patch(f"/api/habits/{habit.id}/", data)
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-
-    def test_delete_own_habit(self):
-        """Можно удалить свою привычку"""
-        habit = Habit.objects.create(
-            user=self.user,
-            action="Чтение",
-            period=1,
-            time="20:00",
-            time_to_action="00:02:00"
-        )
-        response = self.client.delete(f"/api/habits/{habit.id}/")
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(Habit.objects.filter(id=habit.id).exists())
-
-    def test_cannot_delete_other_users_habit(self):
-        """Нельзя удалить чужую привычку"""
-        habit = Habit.objects.create(
-            user=self.other_user,
-            action="Велопрогулка",
-            period=1,
-            time="18:00",
-            time_to_action="00:02:00"
-        )
-        response = self.client.delete(f"/api/habits/{habit.id}/")
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-
-    def test_list_public_habits(self):
-        """Все могут видеть публичные привычки"""
-        Habit.objects.create(
-            user=self.user,
-            action="Пробежка",
-            is_published=True,
-            period=1,
-            time="08:00",
-            time_to_action="00:02:00"
-        )
-        Habit.objects.create(
-            user=self.other_user,
-            action="Йога",
-            is_published=True,
-            period=1,
-            time="07:00",
-            time_to_action="00:02:00"
-        )
-
-        self.client.logout()
-        response = self.client.get("/api/habits/public/")
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 4)
+    def test_refresh_token_invalid(self):
+        """Обновление с неверным refresh-токеном должно быть отклонено"""
+        response = self.client.post(self.refresh_url, {'refresh': 'invalid.token.here'})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

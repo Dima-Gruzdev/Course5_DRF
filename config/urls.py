@@ -2,10 +2,12 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import (SpectacularAPIView, SpectacularRedocView,
                                    SpectacularSwaggerView)
+from rest_framework_simplejwt.views import TokenRefreshView
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("users/", include("users.urls")),
+    path('api/users/', include('users.urls')),
+    path('api/users/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path("api/", include("habit.urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(
