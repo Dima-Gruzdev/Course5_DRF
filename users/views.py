@@ -51,7 +51,7 @@ class LoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        user = authenticate(username=user.username, password=password)
+        user = authenticate(email=user.email, password=password)
         if not user:
             return Response(
                 {"error": "Неверные учётные данные."},
